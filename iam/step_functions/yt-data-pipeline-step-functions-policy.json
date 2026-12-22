@@ -1,0 +1,32 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "InvokePipelineLambdaFunctions",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:InvokeFunction"
+      ],
+      "Resource": [
+        "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:yt-data-pipeline-youtube-ingestion-dev",
+        "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:yt-data-pipeline-json-to-parquet-dev",
+        "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:yt-data-pipeline-live-to-parquet-dev",
+        "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:yt-data-pipeline-data-quality-dev"
+      ]
+    },
+    {
+      "Sid": "ExecuteGlueETLJobs",
+      "Effect": "Allow",
+      "Action": [
+        "glue:StartJobRun",
+        "glue:GetJobRun",
+        "glue:GetJobRuns",
+        "glue:BatchStopJobRun"
+      ],
+      "Resource": [
+        "arn:aws:glue:us-east-1:<AWS_ACCOUNT_ID>:job/yt-data-pipeline-bronze-to-silver-dev",
+        "arn:aws:glue:us-east-1:<AWS_ACCOUNT_ID>:job/yt-data-pipeline-silver-to-gold-dev"
+      ]
+    }
+  ]
+}

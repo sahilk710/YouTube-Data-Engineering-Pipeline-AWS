@@ -1,0 +1,280 @@
+{
+  "Comment": "YouTube Data Engineering Pipeline - Bronze, Silver, Data Quality and Gold orchestration",
+  "StartAt": "IngestFromYouTubeAPI",
+  "States": {
+    "IngestFromYouTubeAPI": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:yt-data-pipeline-youtube-ingestion-dev",
+        "Payload": {
+          "triggered_by": "step_functions",
+          "execution_id.$": "$$.Execution.Id"
+        }
+      },
+      "ResultPath": "$.ingestion_result",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 15,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "IngestionFailed"
+        }
+      ],
+      "Next": "EvaluateIngestion"
+    },
+
+    "EvaluateIngestion": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.ingestion_result.Payload.statusCode",
+          "NumericEquals": 200,
+          "Next": "ProcessInParallel"
+        }
+      ],
+      "Default": "IngestionFailed"
+    },
+
+    "ProcessInParallel": {
+      "Type": "Parallel",
+      "Comment": "Transform historical reference data, historical statistics and live API data",
+      "Branches": [
+        {
+          "StartAt": "TransformHistoricalReferenceData",
+          "States": {
+            "TransformHistoricalReferenceData": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:yt-data-pipeline-json-to-parquet-dev",
+                "Payload": {
+                  "process_all": true,
+                  "triggered_by": "step_functions"
+                }
+              },
+              "ResultPath": "$.reference_result",
+              "Next": "EvaluateHistoricalReference"
+            },
+            "EvaluateHistoricalReference": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.reference_result.Payload.statusCode",
+                  "NumericEquals": 200,
+                  "Next": "HistoricalReferenceSucceeded"
+                }
+              ],
+              "Default": "HistoricalReferenceFailed"
+            },
+            "HistoricalReferenceSucceeded": {
+              "Type": "Succeed"
+            },
+            "HistoricalReferenceFailed": {
+              "Type": "Fail",
+              "Error": "HistoricalReferenceTransformationFailed",
+              "Cause": "Historical reference Lambda did not return HTTP status 200"
+            }
+          }
+        },
+
+        {
+          "StartAt": "RunBronzeToSilverGlueJob",
+          "States": {
+            "RunBronzeToSilverGlueJob": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::glue:startJobRun.sync",
+              "Parameters": {
+                "JobName": "yt-data-pipeline-bronze-to-silver-dev",
+                "Arguments": {
+                  "--enable-glue-datacatalog": "true",
+                  "--job-bookmark-option": "job-bookmark-disable"
+                }
+              },
+              "ResultPath": "$.glue_bronze_silver_result",
+              "End": true
+            }
+          }
+        },
+
+        {
+          "StartAt": "TransformLiveAPIData",
+          "States": {
+            "TransformLiveAPIData": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:yt-data-pipeline-live-to-parquet-dev",
+                "Payload": {
+                  "process_all": true,
+                  "triggered_by": "step_functions"
+                }
+              },
+              "ResultPath": "$.live_transform_result",
+              "Next": "EvaluateLiveTransformation"
+            },
+            "EvaluateLiveTransformation": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.live_transform_result.Payload.statusCode",
+                  "NumericEquals": 200,
+                  "Next": "LiveTransformationSucceeded"
+                }
+              ],
+              "Default": "LiveTransformationFailed"
+            },
+            "LiveTransformationSucceeded": {
+              "Type": "Succeed"
+            },
+            "LiveTransformationFailed": {
+              "Type": "Fail",
+              "Error": "LiveTransformationFailed",
+              "Cause": "Live data transformation did not return HTTP status 200"
+            }
+          }
+        }
+      ],
+      "ResultPath": null,
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "TransformationFailed"
+        }
+      ],
+      "Next": "RunDataQualityChecks"
+    },
+
+    "RunDataQualityChecks": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:<AWS_ACCOUNT_ID>:function:yt-data-pipeline-data-quality-dev",
+        "Payload": {
+          "layer": "silver",
+          "database": "yt_pipeline_silver_dev",
+          "tables": [
+            "clean_video_statistics",
+            "clean_reference_data",
+            "live_video_statistics",
+            "live_reference_data"
+          ]
+        }
+      },
+      "ResultSelector": {
+        "quality_passed.$": "$.Payload.quality_passed",
+        "checks_total.$": "$.Payload.checks_total",
+        "checks_passed.$": "$.Payload.checks_passed",
+        "checks_failed.$": "$.Payload.checks_failed",
+        "checks_skipped.$": "$.Payload.checks_skipped",
+        "failed_checks.$": "$.Payload.failed_checks"
+      },
+      "ResultPath": "$.dq_result",
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 15,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "DataQualityExecutionFailed"
+        }
+      ],
+      "Next": "EvaluateDataQuality"
+    },
+
+    "EvaluateDataQuality": {
+      "Type": "Choice",
+      "Choices": [
+        {
+          "Variable": "$.dq_result.quality_passed",
+          "BooleanEquals": true,
+          "Next": "RunSilverToGoldGlueJob"
+        }
+      ],
+      "Default": "DataQualityFailed"
+    },
+
+    "RunSilverToGoldGlueJob": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::glue:startJobRun.sync",
+      "Parameters": {
+        "JobName": "yt-data-pipeline-silver-to-gold-dev",
+        "Arguments": {
+          "--silver_database": "yt_pipeline_silver_dev",
+          "--gold_bucket": "yt-data-pipeline-gold-dev-sahil",
+          "--gold_database": "yt_pipeline_gold_dev",
+          "--enable-glue-datacatalog": "true",
+          "--job-bookmark-option": "job-bookmark-disable"
+        }
+      },
+      "ResultPath": "$.glue_gold_result",
+      "Catch": [
+        {
+          "ErrorEquals": ["States.ALL"],
+          "ResultPath": "$.error",
+          "Next": "GoldAggregationFailed"
+        }
+      ],
+      "Next": "PipelineSucceeded"
+    },
+
+    "PipelineSucceeded": {
+      "Type": "Succeed",
+      "Comment": "Bronze, Silver, Data Quality and Gold stages completed successfully"
+    },
+
+    "IngestionFailed": {
+      "Type": "Fail",
+      "Error": "YouTubeIngestionFailed",
+      "Cause": "YouTube API ingestion failed"
+    },
+
+    "TransformationFailed": {
+      "Type": "Fail",
+      "Error": "SilverTransformationFailed",
+      "Cause": "One or more Bronze to Silver transformations failed"
+    },
+
+    "DataQualityExecutionFailed": {
+      "Type": "Fail",
+      "Error": "DataQualityExecutionFailed",
+      "Cause": "Data quality Lambda could not execute successfully"
+    },
+
+    "DataQualityFailed": {
+      "Type": "Fail",
+      "Error": "SilverDataQualityFailed",
+      "Cause": "Silver data did not pass quality checks. Gold processing blocked."
+    },
+
+    "GoldAggregationFailed": {
+      "Type": "Fail",
+      "Error": "GoldAggregationFailed",
+      "Cause": "Silver to Gold Glue ETL job failed"
+    }
+  }
+}

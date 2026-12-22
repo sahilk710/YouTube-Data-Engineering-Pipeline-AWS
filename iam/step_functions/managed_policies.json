@@ -1,0 +1,8 @@
+{
+  "AttachedPolicies": [
+    {
+      "PolicyName": "AWSLambdaRole",
+      "PolicyArn": "arn:aws:iam::aws:policy/service-role/AWSLambdaRole"
+    }
+  ]
+}

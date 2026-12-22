@@ -1,0 +1,36 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "BronzeAndSilverBucketAccess",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:GetBucketLocation"
+      ],
+      "Resource": [
+        "arn:aws:s3:::yt-data-pipeline-bronze-dev-sahil",
+        "arn:aws:s3:::yt-data-pipeline-silver-dev-sahil"
+      ]
+    },
+    {
+      "Sid": "ReadBronzeData",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject"
+      ],
+      "Resource": "arn:aws:s3:::yt-data-pipeline-bronze-dev-sahil/youtube/live_api/*"
+    },
+    {
+      "Sid": "SilverObjectAccess",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": "arn:aws:s3:::yt-data-pipeline-silver-dev-sahil/youtube/live_api/*"
+    }
+  ]
+}
